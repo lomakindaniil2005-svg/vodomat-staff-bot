@@ -1494,6 +1494,11 @@ async function verifyInitData(initData, token) {
   return user ? { user: JSON.parse(user) } : { reason: "no_user" };
 }
 
+async function ensureCashTable(env) {
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS sales_transactions (machine_id TEXT NOT NULL, transaction_id TEXT NOT NULL, machine_name TEXT NOT NULL, timestamp_ms INTEGER NOT NULL, amount REAL NOT NULL DEFAULT 0, payment_type TEXT NOT NULL, quantity REAL NOT NULL DEFAULT 0, obsidian_synced_at TEXT, PRIMARY KEY (machine_id, transaction_id))").run();
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS cash_collections (id INTEGER PRIMARY KEY AUTOINCREMENT, owner_chat_id TEXT NOT NULL, machine_id TEXT NOT NULL, machine_name TEXT NOT NULL, collected_amount REAL NOT NULL, expected_amount REAL, is_baseline INTEGER NOT NULL DEFAULT 0, collected_by TEXT, collector_chat_id TEXT, timestamp_ms INTEGER NOT NULL)").run();
+}
+
 async function handleApi(request, env, path) {
   const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json" } });
   let body;
