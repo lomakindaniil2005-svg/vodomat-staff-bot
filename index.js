@@ -1535,6 +1535,29 @@ async function handleApi(request, env, path) {
     return json(out);
   }
 
+  if (action === "cash_balance" && machine) {
+    await ensureCashTable(env);
+    const last = await env.DB.prepare("SELECT * FROM cash_collections WHERE owner_chat_id=? AND machine_id=? ORDER BY timestamp_ms DESC,id DESC LIMIT 1").bind(ownerId,machine.id).first();
+    if (!last) return json({initialized:false,balance:null,last:null});
+    const q = await env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS total FROM sales_transactions WHERE machine_id=? AND UPPER(payment_type)='CASH' AND timestamp_ms>?").bind(machine.id,Number(last.timestamp_ms)).first();
+    return json({initialized:true,balance:Math.round((Number(q?.total)||0)*100)/100,last:{timestamp_ms:last.timestamp_ms,collected_amount:last.collected_amount,collected_by:last.collected_by}});
+  }
+  if (action === "cash_collect" && machine && (emp || isOwner)) {
+    const amount = Number(String(body.amount || "").replace(",", "."));
+    if (!Number.isFinite(amount) || amount < 0 || amount > 10000000) return json({error:"Введите корректную сумму"},400);
+    await ensureCashTable(env);
+    const previous = await env.DB.prepare("SELECT * FROM cash_collections WHERE owner_chat_id=? AND machine_id=? ORDER BY timestamp_ms DESC,id DESC LIMIT 1").bind(ownerId,machine.id).first();
+    let expected=null, baseline=1;
+    if (previous) {
+      const q=await env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS total FROM sales_transactions WHERE machine_id=? AND UPPER(payment_type)='CASH' AND timestamp_ms>?").bind(machine.id,Number(previous.timestamp_ms)).first();
+      expected=Math.round((Number(q?.total)||0)*100)/100; baseline=0;
+    }
+    const now=Date.now(), who=emp?(emp.name||"Сотрудник"):"Владелец";
+    await env.DB.prepare("INSERT INTO cash_collections(owner_chat_id,machine_id,machine_name,collected_amount,expected_amount,is_baseline,collected_by,collector_chat_id,timestamp_ms) VALUES(?,?,?,?,?,?,?,?,?)").bind(ownerId,machine.id,machine.name,amount,expected,baseline,who,chatId,now).run();
+    if (emp) await sendNotificationToOwner(env,ownerId,"🪙 Инкассация зафиксирована\nВодомат: "+machine.name+"\nСотрудник: "+who+"\nСобрано: "+amount.toFixed(2)+" руб.");
+    return json({ok:true,baseline,expected,difference:expected===null?null:amount-expected,amount,collected_by:who,timestamp_ms:now});
+  }
+
   if (action === "task_done" && emp) {
     const task = await env.DB.prepare("SELECT * FROM employee_tasks WHERE id = ? AND employee_chat_id = ?").bind(body.id, chatId).first();
     if (!task) return json({ error: "Задание не найдено" }, 404);
